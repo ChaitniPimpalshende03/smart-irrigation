@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Irrigation Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Outfit,system-ui,sans-serif;background:#eaf2ee;color:#10332a;display:grid;grid-template-columns:300px 1fr;min-height:100vh}
+aside{background:#0f3d30;color:#eef8f3;padding:28px 24px}
+h1{font-size:1.6rem;margin:0 0 24px}h2{font-size:1.05rem;margin:0 0 14px}
+label{display:block;margin-bottom:14px;font-size:.9rem}
+input,select{width:100%;margin-top:5px;padding:10px;border:0;border-radius:8px;font:inherit}
+button{width:100%;padding:12px;border:0;border-radius:8px;background:#5fd0ef;color:#08303b;font:700 1rem Outfit,sans-serif;cursor:pointer}
+main{padding:28px;min-width:0;display:grid;gap:20px;align-content:start}
+.top{display:grid;grid-template-columns:1.4fr 1fr;gap:20px}
+.panel{background:#fff;border-radius:16px;padding:20px}
+.gauge{position:relative;overflow:hidden;min-height:190px;border:2px solid #bfe3ee}
+#water{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(#a8e4f5,#5fc4e4);transition:height .6s}
+.gauge div:not(#water){position:relative}
+#litres{font-size:3.6rem;font-weight:700;line-height:1.1}
+.stats p{display:flex;justify-content:space-between;margin:0;padding:12px 0;border-bottom:1px solid #dcebe4}
+#bars{display:flex;align-items:flex-end;gap:10px;height:190px}
+.bar{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;text-align:center;font-size:.75rem;min-width:0}
+.bar i{display:block;background:#1f8a66;border-radius:6px 6px 0 0;min-height:3px;margin:4px 0}
+.wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{text-align:left;padding:10px;border-bottom:1px solid #e3eee9;white-space:nowrap}
+.on,.off{padding:3px 10px;border-radius:99px;background:#d4f1fa;color:#075a73}.off{background:#eceeed;color:#55615d}
+@media(max-width:760px){body,.top{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<aside>
+<h1>🌱 Smart Irrigation</h1>
+<form id="form">
+<label>Field<select id="field_id"></select></label>
+<label>Soil moisture (%)<input id="moisture" type="number" min="0" max="100" step="any" value="30" required></label>
+<label>Temperature (°C)<input id="temperature" type="number" step="any" value="25" required></label>
+<label>Rainfall (mm)<input id="rainfall" type="number" min="0" step="any" value="0" required></label>
+<button>Recommend water</button>
+</form>
+</aside>
+<main>
+<section class="top">
+<div class="panel gauge"><div id="water"></div><div><h2>Latest recommendation</h2><div id="litres">No data</div><div id="note">Enter readings to get started</div></div></div>
+<div class="panel stats"><h2>Last 10 runs</h2>
+<p>Total water <b id="total">0 L</b></p><p>Average per run <b id="avg">0 L</b></p><p>Pump ON <b id="on">0 times</b></p></div>
+</section>
+<section class="panel"><h2>Water by run (litres)</h2><div id="bars"></div></section>
+<section class="panel wrap"><h2>History</h2>
+<table><thead><tr><th>Field</th><th>Crop</th><th>Soil</th><th>Moisture</th><th>Temp</th><th>Rain</th><th>Litres</th><th>Pump</th></tr></thead><tbody id="rows"></tbody></table></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const get = url => fetch(url).then(r => r.json());
+const el = (tag, text, cls) => Object.assign(document.createElement(tag), {textContent: text ?? '', className: cls || ''});
+async function load() {
+  const rows = await get('/api/history');
+  if (!rows.length) return;
+  const max = Math.max(...rows.map(x => x.litres), 1);
+  const total = rows.reduce((s, x) => s + x.litres, 0);
+  const last = rows[0];
+  $('litres').textContent = `${last.litres} L`;
+  $('note').textContent = `${last.field}, pump ${last.pump}`;
+  $('water').style.height = `${last.litres / 300 * 100}%`;
+  $('total').textContent = `${total.toFixed(1)} L`;
+  $('avg').textContent = `${(total / rows.length).toFixed(1)} L`;
+  $('on').textContent = `${rows.filter(x => x.pump === 'ON').length} times`;
+  $('bars').replaceChildren(...[...rows].reverse().map(x => {
+    const bar = el('div', '', 'bar'), fill = el('i');
+    fill.style.height = `${x.litres / max * 75}%`;
+    bar.append(el('b', Math.round(x.litres)), fill, el('span', x.field));
+    return bar;
+  }));
+  $('rows').replaceChildren(...rows.map(x => {
+    const tr = el('tr');
+    [x.field, x.crop, x.soil, `${x.moisture}%`, `${x.temperature}°C`, `${x.rainfall} mm`, x.litres].forEach(v => tr.append(el('td', v)));
+    const pump = el('td');
+    pump.append(el('span', x.pump, x.pump.toLowerCase()));
+    tr.append(pump);
+    return tr;
+  }));
+}
+get('/api/fields').then(f => f.forEach(x => $('field_id').add(new Option(x.name, x.field_id))));
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const body = Object.fromEntries(['field_id','moisture','temperature','rainfall'].map(k => [k, Number($(k).value)]));
+  const res = await fetch('/api/optimize', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  if (!res.ok) { $('note').textContent = 'Check your inputs and try again'; return; }
+  await load();
+};
+load();
+</script>
+</body>
+</html>
